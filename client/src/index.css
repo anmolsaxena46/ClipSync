@@ -1,0 +1,30 @@
+@import "tailwindcss";
+
+/* Class-based dark mode: <html class="dark"> */
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  body { @apply bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 transition-colors duration-200; }
+  button { @apply cursor-pointer disabled:cursor-not-allowed disabled:opacity-60; }
+}
+
+/* Reusable building blocks so components stay readable. */
+@layer components {
+  .card { @apply rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900/80; }
+  .input {
+    @apply w-full rounded-xl border border-slate-300 bg-slate-50 px-4 py-2 text-sm outline-none transition-all
+           focus:border-emerald-600 dark:border-slate-700 dark:bg-slate-800/60 dark:focus:border-emerald-500;
+  }
+  .select { @apply rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-sm outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200; }
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-semibold text-slate-950
+           shadow-lg shadow-emerald-500/20 transition-all hover:bg-emerald-600 active:scale-95;
+  }
+  .btn-ghost {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-lg bg-slate-200 px-3 py-1.5 text-xs font-medium text-slate-800
+           transition-all hover:bg-slate-300 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700;
+  }
+  .btn-danger { @apply inline-flex items-center justify-center gap-1.5 rounded-lg bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-500 transition-all hover:bg-rose-500/20 dark:text-rose-400; }
+  .muted { @apply text-slate-500 dark:text-slate-400; }
+  .divider { @apply border-slate-200 dark:border-slate-800/60; }
+}
