@@ -6,6 +6,7 @@ import { authApi } from '../api';
 import { errMessage } from '../api/http';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useToast } from '../context/ToastContext.jsx';
+import { useConfirm } from '../context/ConfirmContext.jsx';
 import { describeDevice } from '../utils/format';
 
 const NOTE_OPTIONS = [[null, 'Keep forever'], [7, 'After 7 days'], [30, 'After 30 days'], [90, 'After 90 days']];
@@ -25,6 +26,7 @@ function PurgeSelect({ label, value, options, onChange }) {
 export default function SettingsModal({ onClose }) {
   const { user, setUser } = useAuth();
   const toast = useToast();
+  const confirm = useConfirm();
   const [prefs, setPrefs] = useState({
     notesDays: user.autoPurgePrefs?.notesDays ?? null,
     codeDays: user.autoPurgePrefs?.codeDays ?? null,
@@ -32,11 +34,25 @@ export default function SettingsModal({ onClose }) {
   const [saving, setSaving] = useState(false);
 
   const save = async () => {
+    // Warn before a change that will schedule deletion of clips that already exist.
+    const before = { notesDays: user.autoPurgePrefs?.notesDays ?? null, codeDays: user.autoPurgePrefs?.codeDays ?? null };
+    const schedules = (prefs.notesDays && prefs.notesDays !== before.notesDays) || (prefs.codeDays && prefs.codeDays !== before.codeDays);
+    if (schedules) {
+      const yes = await confirm({
+        title: 'Apply to existing clips?',
+        message: 'This also applies to the clips you already have of that type. They will be deleted automatically after the chosen time, counted from now.',
+        confirmLabel: 'Save and apply',
+        danger: true,
+      });
+      if (!yes) return;
+    }
     setSaving(true);
     try {
       const d = await authApi.updatePreferences(prefs);
       setUser(d.user);
-      toast.success('Preferences saved');
+      const n = (d.updated?.notes || 0) + (d.updated?.code || 0);
+      toast.success(n ? `Preferences saved. ${n} existing clip${n === 1 ? '' : 's'} updated.` : 'Preferences saved');
+      window.dispatchEvent(new Event('clipsync:clips-changed'));
       onClose();
     } catch (err) {
       toast.error(errMessage(err));
@@ -49,10 +65,10 @@ export default function SettingsModal({ onClose }) {
     <Modal title="Account & Device Settings" icon={Settings} onClose={onClose}>
       <div className="space-y-5 text-xs">
         <section className="space-y-3">
-          <h4 className="text-xs font-bold uppercase tracking-wide text-slate-500">Auto-purge for new clips</h4>
+          <h4 className="text-xs font-bold uppercase tracking-wide text-slate-500">Auto-purge</h4>
           <PurgeSelect label="Plain notes" value={prefs.notesDays} options={NOTE_OPTIONS} onChange={(v) => setPrefs({ ...prefs, notesDays: v })} />
           <PurgeSelect label="Code snippets" value={prefs.codeDays} options={CODE_OPTIONS} onChange={(v) => setPrefs({ ...prefs, codeDays: v })} />
-          <p className="muted text-[11px]">Applies to clips you save from now on. Links and existing clips are not changed.</p>
+          <p className="muted text-[11px]">Applies to your existing and future clips of that type, counted from the moment you save. Links are never auto-purged.</p>
         </section>
 
         <section>

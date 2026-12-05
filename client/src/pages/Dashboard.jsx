@@ -4,6 +4,7 @@ import { Laptop } from 'lucide-react';
 import ClipInput from '../components/ClipInput.jsx';
 import FilterBar from '../components/FilterBar.jsx';
 import ClipCard from '../components/ClipCard.jsx';
+import EditClipModal from '../components/EditClipModal.jsx';
 import { clipsApi } from '../api';
 import { errMessage } from '../api/http';
 import { useToast } from '../context/ToastContext.jsx';
@@ -26,6 +27,7 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [copiedId, setCopiedId] = useState(null);
+  const [editing, setEditing] = useState(null);
   const reqId = useRef(0); // ignore responses from outdated requests
 
   const loadStats = useCallback(() => clipsApi.stats().then(setStats).catch(() => {}), []);
@@ -62,7 +64,20 @@ export default function Dashboard() {
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, [load, loadStats]);
 
+  // Settings dispatches this after auto-purge changes so expiry labels refresh. Phase 4 replaces it with socket events.
+  useEffect(() => {
+    const refresh = () => { load(1); loadStats(); };
+    window.addEventListener('clipsync:clips-changed', refresh);
+    return () => window.removeEventListener('clipsync:clips-changed', refresh);
+  }, [load, loadStats]);
+
   const handleCreated = () => { load(1); loadStats(); };
+
+  // Edits never change sort order (pinned, then createdAt), so replace the card in place.
+  const handleSaved = (updated) => {
+    setClips((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+    setEditing(null);
+  };
 
   const handleCopy = async (clip) => {
     const ok = await copyText(clip.contentType === 'link' ? clip.url : clip.content);
@@ -119,7 +134,7 @@ export default function Dashboard() {
 
       <section className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
         {clips.map((clip) => (
-          <ClipCard key={clip.id} clip={clip} copied={copiedId === clip.id} onCopy={handleCopy} onDelete={handleDelete} onTogglePin={handleTogglePin} />
+          <ClipCard key={clip.id} clip={clip} copied={copiedId === clip.id} onCopy={handleCopy} onEdit={setEditing} onDelete={handleDelete} onTogglePin={handleTogglePin} />
         ))}
         {loading && clips.length === 0 && Array.from({ length: 3 }).map((_, i) => (
           <div key={i} className="card h-56 animate-pulse" />
@@ -131,6 +146,8 @@ export default function Dashboard() {
           <button className="btn-ghost px-5 py-2" disabled={loading} onClick={() => load(page + 1)}>{loading ? 'Loading…' : 'Load more'}</button>
         </div>
       )}
+
+      {editing && <EditClipModal clip={editing} onClose={() => setEditing(null)} onSaved={handleSaved} />}
     </main>
   );
 }

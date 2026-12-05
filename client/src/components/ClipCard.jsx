@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Code2, Link2, FileText, Trash2, Copy, Check, ExternalLink, AlertTriangle, Pin, Clock } from 'lucide-react';
+import { Code2, Link2, FileText, Trash2, Copy, Check, ExternalLink, AlertTriangle, Pin, Clock, Pencil } from 'lucide-react';
 import { timeAgo, expiresIn, LANG_BADGES } from '../utils/format';
 
 const TYPE_ICON = {
@@ -8,7 +8,7 @@ const TYPE_ICON = {
   note: <FileText className="h-4 w-4 flex-shrink-0 text-amber-500 dark:text-amber-400" />,
 };
 
-export default function ClipCard({ clip, copied, onCopy, onDelete, onTogglePin }) {
+export default function ClipCard({ clip, copied, onCopy, onEdit, onDelete, onTogglePin }) {
   // If a preview image fails to load, show a styled placeholder instead of a broken image.
   const [imgFailed, setImgFailed] = useState(false);
   const badge = clip.contentType === 'code' ? (LANG_BADGES[clip.language] || 'CODE') : clip.contentType === 'link' ? 'WEB' : 'NOTE';
@@ -26,6 +26,10 @@ export default function ClipCard({ clip, copied, onCopy, onDelete, onTogglePin }
           <button onClick={() => onTogglePin(clip)} title={clip.isPinned ? 'Unpin' : 'Pin to top'} aria-label={clip.isPinned ? 'Unpin clip' : 'Pin clip'}
             className={`rounded-lg p-1.5 transition-colors ${clip.isPinned ? 'bg-emerald-500/10 text-emerald-500' : 'muted hover:bg-emerald-500/10 hover:text-emerald-500'}`}>
             <Pin className={`h-3.5 w-3.5 ${clip.isPinned ? 'fill-current' : ''}`} />
+          </button>
+          <button onClick={() => onEdit(clip)} title="Edit title and content" aria-label="Edit clip"
+            className="muted rounded-lg p-1.5 transition-colors hover:bg-emerald-500/10 hover:text-emerald-500">
+            <Pencil className="h-3.5 w-3.5" />
           </button>
           <button onClick={() => onDelete(clip)} title="Delete snippet" aria-label="Delete clip"
             className="muted rounded-lg p-1.5 transition-colors hover:bg-rose-500/10 hover:text-rose-500">

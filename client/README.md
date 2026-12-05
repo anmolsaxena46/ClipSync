@@ -18,8 +18,9 @@ For production set `VITE_API_URL` (see `.env.example`) and the server's `CLIENT_
 6. Pin a card: it moves to the top. Unpin: it returns to date order.
 7. Search for a word from a clip, then switch the type tabs: counts and results update.
 8. Delete a clip: a custom confirm modal appears (no browser popups); counts update.
-9. Settings: set notes to "After 7 days", save, add a note: the card shows "expires in 7d". Change password and sign in again.
+9. Settings: set notes to "After 7 days" and confirm the dialog. Both existing and newly added notes show "expires in 7d" (same for code with 30 days). Set back to "Keep forever": the label disappears from all notes. Change password and sign in again.
 10. Toggle light/dark theme; reload and confirm it persists.
 11. Make that account an Admin (see root README), sign in: an "Admin Panel" pill appears. Check metrics, register a second user, then Suspend that user: their next request logs them out with a message. Reactivate. Reset their password: copy the temp password, sign in as them, and confirm the forced "Choose a new password" modal.
 12. As a normal user, open `/admin` directly: you are redirected to `/`. With the browser dev tools, call `/api/admin/users` using the user's token: expect 403.
+13. Edit: click the pencil on a note, change title and content, save: the card updates in place, keeps its position and its "expires in" label. Edit a link card to `not a url`: error toast, nothing changes; edit it to another valid URL: the domain updates. Copy the edited clip and confirm the new text.
 Report any failure with the step number, what you expected, and the console/network error.

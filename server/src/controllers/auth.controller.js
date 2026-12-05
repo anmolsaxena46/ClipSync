@@ -1,5 +1,6 @@
 const { z } = require('zod');
 const User = require('../models/User');
+const Clip = require('../models/Clip');
 const HttpError = require('../utils/httpError');
 const { signToken } = require('../utils/token');
 
@@ -64,13 +65,42 @@ const preferencesSchema = z
   .object({ notesDays: dayField.optional(), codeDays: dayField.optional() })
   .refine((v) => v.notesDays !== undefined || v.codeDays !== undefined, 'Nothing to update');
 
-// Auto-purge applies to clips created after the change; existing clips keep their expiry.
+// Auto-purge applies to NEW and EXISTING clips of that type (Decision D18).
+// - Value changed to N days: every existing clip of that type expires N days from now
+//   (anchored on "now", not createdAt, so lowering the setting never deletes old clips instantly).
+// - Value changed to null (keep forever): the expiry is removed from existing clips of that type.
+// - Value re-saved unchanged: only clips that have no expiry yet are backfilled, so re-saving
+//   never keeps pushing existing expiry dates further away.
+async function applyPurgeToExisting(userId, contentType, days, changed) {
+  const filter = { userId, contentType };
+  let update;
+  if (days) {
+    if (!changed) filter.expiresAt = null; // matches missing or null
+    update = { $set: { expiresAt: new Date(Date.now() + days * 86400000) } };
+  } else {
+    if (!changed) return 0;
+    update = { $unset: { expiresAt: 1 } };
+  }
+  const result = await Clip.updateMany(filter, update);
+  return result.modifiedCount;
+}
+
 async function updatePreferences(req, res) {
   const user = await User.findById(req.user._id);
+  const prev = { notesDays: user.autoPurgePrefs?.notesDays ?? null, codeDays: user.autoPurgePrefs?.codeDays ?? null };
+  const updated = { notes: 0, code: 0 };
+
   if (req.body.notesDays !== undefined) user.autoPurgePrefs.notesDays = req.body.notesDays;
   if (req.body.codeDays !== undefined) user.autoPurgePrefs.codeDays = req.body.codeDays;
   await user.save();
-  res.json({ user });
+
+  if (req.body.notesDays !== undefined) {
+    updated.notes = await applyPurgeToExisting(user._id, 'note', req.body.notesDays, req.body.notesDays !== prev.notesDays);
+  }
+  if (req.body.codeDays !== undefined) {
+    updated.code = await applyPurgeToExisting(user._id, 'code', req.body.codeDays, req.body.codeDays !== prev.codeDays);
+  }
+  res.json({ user, updated });
 }
 
 module.exports = {

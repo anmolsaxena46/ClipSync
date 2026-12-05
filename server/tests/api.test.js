@@ -62,3 +62,8 @@ test('malformed JSON returns 400', async () => {
   const res = await request(app).post('/api/auth/login').set('Content-Type', 'application/json').send('{bad');
   assert.equal(res.status, 400);
 });
+
+test('PATCH /api/clips/:id requires a token', async () => {
+  const res = await request(app).patch('/api/clips/abc').send({ title: 'x' });
+  assert.equal(res.status, 401);
+});

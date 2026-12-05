@@ -18,9 +18,14 @@ const createSchema = z.object({
 const updateSchema = z
   .object({
     title: z.string().trim().min(1).max(120).optional(),
+    content: z
+      .string()
+      .refine((s) => s.trim().length > 0, 'Content is required')
+      .refine((s) => Buffer.byteLength(s, 'utf8') <= env.MAX_CLIP_BYTES, `Content exceeds ${env.MAX_CLIP_BYTES} bytes`)
+      .optional(),
     isPinned: z.boolean().optional(),
   })
-  .refine((v) => v.title !== undefined || v.isPinned !== undefined, 'Nothing to update');
+  .refine((v) => v.title !== undefined || v.content !== undefined || v.isPinned !== undefined, 'Nothing to update');
 
 const listSchema = z.object({
   type: z.enum(['code', 'link', 'note']).optional(),
@@ -92,10 +97,35 @@ async function createClip(req, res) {
   res.status(201).json({ clip });
 }
 
+// Edit title, content or pin state (Decision D19): editing never changes the clip's type or expiry.
+// Content is re-processed for the clip's existing type: a link must stay a valid http(s) URL
+// (url/domain refresh, stale scraped preview is cleared), code keeps its language, size is recomputed.
 async function updateClip(req, res) {
   assertValidId(req.params.id);
-  const clip = await Clip.findOneAndUpdate({ _id: req.params.id, userId: req.user._id }, req.body, { new: true });
+  const clip = await Clip.findOne({ _id: req.params.id, userId: req.user._id });
   if (!clip) throw new HttpError(404, 'Clip not found');
+
+  const { title, content, isPinned } = req.body;
+  if (title !== undefined) clip.title = title;
+  if (isPinned !== undefined) clip.isPinned = isPinned;
+
+  if (content !== undefined && content !== clip.content) {
+    const d = detect(content, { contentType: clip.contentType, language: clip.language }); // may throw 400 INVALID_URL
+    clip.content = content;
+    clip.contentSize = Buffer.byteLength(content, 'utf8');
+    clip.language = d.language;
+    if (clip.contentType === 'link') {
+      if (d.url !== clip.url) {
+        clip.image = undefined; // scraped preview belongs to the old URL (Phase 5)
+        clip.description = undefined;
+      }
+      clip.url = d.url;
+      clip.domain = d.domain;
+    }
+  }
+
+  await clip.save();
+  // Phase 4 will emit `clip-updated` to the user's socket room here.
   res.json({ clip });
 }
 
