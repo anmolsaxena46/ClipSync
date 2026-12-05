@@ -2,9 +2,12 @@ const http = require('http');
 const env = require('./config/env');
 const connectDB = require('./config/db');
 const app = require('./app');
+const { createSocketServer } = require('./services/realtime');
 
-// An explicit http.Server so Socket.io can attach to it in Phase 4.
+// An explicit http.Server so Socket.io can attach to it.
 const server = http.createServer(app);
+const io = createSocketServer(server);
+app.set('io', io); // controllers emit events and /api/admin/metrics reads the live count from it
 
 (async () => {
   await connectDB();

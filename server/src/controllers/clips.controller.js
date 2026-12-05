@@ -4,6 +4,7 @@ const env = require('../config/env');
 const Clip = require('../models/Clip');
 const HttpError = require('../utils/httpError');
 const { detect } = require('../services/detector');
+const { emitToUser, plain } = require('../services/realtime');
 
 const createSchema = z.object({
   title: z.string().trim().max(120).optional(),
@@ -93,7 +94,7 @@ async function createClip(req, res) {
     domain: d.domain,
     expiresAt,
   });
-  // Phase 4 will emit `clip-added` to the user's socket room here.
+  emitToUser(req.app.get('io'), req.user._id, 'clip-added', { clip: plain(clip) });
   res.status(201).json({ clip });
 }
 
@@ -125,7 +126,7 @@ async function updateClip(req, res) {
   }
 
   await clip.save();
-  // Phase 4 will emit `clip-updated` to the user's socket room here.
+  emitToUser(req.app.get('io'), req.user._id, 'clip-updated', { clip: plain(clip) });
   res.json({ clip });
 }
 
@@ -133,7 +134,7 @@ async function deleteClip(req, res) {
   assertValidId(req.params.id);
   const clip = await Clip.findOneAndDelete({ _id: req.params.id, userId: req.user._id });
   if (!clip) throw new HttpError(404, 'Clip not found');
-  // Phase 4 will emit `clip-deleted` to the user's socket room here.
+  emitToUser(req.app.get('io'), req.user._id, 'clip-deleted', { id: String(clip._id) });
   res.json({ id: req.params.id, deleted: true });
 }
 

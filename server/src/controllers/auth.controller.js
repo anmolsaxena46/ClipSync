@@ -1,6 +1,7 @@
 const { z } = require('zod');
 const User = require('../models/User');
 const Clip = require('../models/Clip');
+const { emitToUser } = require('../services/realtime');
 const HttpError = require('../utils/httpError');
 const { signToken } = require('../utils/token');
 
@@ -100,6 +101,8 @@ async function updatePreferences(req, res) {
   if (req.body.codeDays !== undefined) {
     updated.code = await applyPurgeToExisting(user._id, 'code', req.body.codeDays, req.body.codeDays !== prev.codeDays);
   }
+  // Other devices must refresh their expiry labels after a retroactive auto-purge change.
+  if (updated.notes || updated.code) emitToUser(req.app.get('io'), user._id, 'clips-changed', {});
   res.json({ user, updated });
 }
 

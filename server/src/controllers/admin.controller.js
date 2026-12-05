@@ -7,6 +7,7 @@ const env = require('../config/env');
 const User = require('../models/User');
 const Clip = require('../models/Clip');
 const HttpError = require('../utils/httpError');
+const { socketCount, disconnectUser } = require('../services/realtime');
 
 const statusSchema = z.object({ status: z.enum(['Active', 'Suspended']) });
 
@@ -22,14 +23,14 @@ async function metrics(req, res) {
   const types = { code: 0, link: 0, note: 0 };
   for (const r of typeRows) types[r._id] = r.count;
 
-  const io = req.app.get('io'); // attached in Phase 4
+  const io = req.app.get('io');
   res.json({
     dau,
     totalUsers,
     totalClips,
     types,
     storageBytes: sizeRows[0]?.bytes || 0,
-    openSockets: io ? io.engine.clientsCount : 0,
+    openSockets: socketCount(io),
     socketsEnabled: Boolean(io),
     quota: env.CLIP_QUOTA,
   });
@@ -60,6 +61,7 @@ async function setStatus(req, res) {
   const target = await loadTarget(req);
   target.status = req.body.status;
   await target.save();
+  if (target.status === 'Suspended') disconnectUser(req.app.get('io'), target._id); // end open real-time sessions now
   res.json({ user: target });
 }
 
