@@ -20,6 +20,8 @@ http.interceptors.request.use((config) => {
 // AuthContext registers a handler here so an expired/suspended session logs the user out cleanly.
 let onUnauthorized = () => {};
 export const setUnauthorizedHandler = (fn) => { onUnauthorized = fn; };
+// The socket layer uses this when the server rejects its handshake (expired token, suspended account).
+export const triggerUnauthorized = (code) => onUnauthorized(code);
 
 http.interceptors.response.use(
   (res) => res,

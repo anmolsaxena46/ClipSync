@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Settings, Smartphone } from 'lucide-react';
+import { Settings, Smartphone, Laptop } from 'lucide-react';
 import Modal from './Modal.jsx';
 import ChangePasswordForm from './ChangePasswordForm.jsx';
 import { authApi } from '../api';
@@ -7,7 +7,8 @@ import { errMessage } from '../api/http';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useToast } from '../context/ToastContext.jsx';
 import { useConfirm } from '../context/ConfirmContext.jsx';
-import { describeDevice } from '../utils/format';
+import { useSocket } from '../context/SocketContext.jsx';
+import { describeDevice, timeAgo } from '../utils/format';
 
 const NOTE_OPTIONS = [[null, 'Keep forever'], [7, 'After 7 days'], [30, 'After 30 days'], [90, 'After 90 days']];
 const CODE_OPTIONS = [[null, 'Keep forever'], [30, 'After 30 days'], [90, 'After 90 days'], [365, 'After 1 year']];
@@ -23,10 +24,26 @@ function PurgeSelect({ label, value, options, onChange }) {
   );
 }
 
+function DeviceRow({ icon: Icon, title, subtitle, current }) {
+  return (
+    <div className="divider flex items-center justify-between rounded-xl border bg-slate-50 p-3 dark:bg-slate-950/50">
+      <div className="flex items-center gap-2">
+        <Icon className="h-4 w-4 text-emerald-500" />
+        <div>
+          <p className="font-medium">{title}{current && title.indexOf('(this device)') === -1 ? ' (this device)' : ''}</p>
+          <p className="muted text-[10px]">{subtitle}</p>
+        </div>
+      </div>
+      {current && <span className="rounded bg-emerald-500/20 px-2 py-0.5 text-[10px] text-emerald-600 dark:text-emerald-400">Current</span>}
+    </div>
+  );
+}
+
 export default function SettingsModal({ onClose }) {
   const { user, setUser } = useAuth();
   const toast = useToast();
   const confirm = useConfirm();
+  const { devices, deviceId, status } = useSocket();
   const [prefs, setPrefs] = useState({
     notesDays: user.autoPurgePrefs?.notesDays ?? null,
     codeDays: user.autoPurgePrefs?.codeDays ?? null,
@@ -52,7 +69,7 @@ export default function SettingsModal({ onClose }) {
       setUser(d.user);
       const n = (d.updated?.notes || 0) + (d.updated?.code || 0);
       toast.success(n ? `Preferences saved. ${n} existing clip${n === 1 ? '' : 's'} updated.` : 'Preferences saved');
-      window.dispatchEvent(new Event('clipsync:clips-changed'));
+      if (status !== 'connected') window.dispatchEvent(new Event('clipsync:clips-changed')); // live sync refreshes it otherwise
       onClose();
     } catch (err) {
       toast.error(errMessage(err));
@@ -72,18 +89,25 @@ export default function SettingsModal({ onClose }) {
         </section>
 
         <section>
-          <h4 className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">Connected devices</h4>
-          <div className="divider flex items-center justify-between rounded-xl border bg-slate-50 p-3 dark:bg-slate-950/50">
-            <div className="flex items-center gap-2">
-              <Smartphone className="h-4 w-4 text-emerald-500" />
-              <div>
-                <p className="font-medium">{describeDevice()} (this device)</p>
-                <p className="muted text-[10px]">Active now</p>
-              </div>
-            </div>
-            <span className="rounded bg-emerald-500/20 px-2 py-0.5 text-[10px] text-emerald-600 dark:text-emerald-400">Current</span>
+          <div className="mb-2 flex items-center justify-between">
+            <h4 className="text-xs font-bold uppercase tracking-wide text-slate-500">Connected devices</h4>
+            <span className="muted text-[10px]">{status === 'connected' ? 'Live' : status === 'idle' ? '' : 'Reconnecting…'}</span>
           </div>
-          <p className="muted mt-2 text-[11px]">The full device list appears once real-time sync is added.</p>
+          <div className="space-y-2">
+            {devices.length === 0 && (
+              <DeviceRow icon={Laptop} title={`${describeDevice()} (this device)`} subtitle={status === 'connected' ? 'Active now' : 'Waiting for the live connection'} current />
+            )}
+            {devices.map((d) => (
+              <DeviceRow
+                key={d.deviceId}
+                icon={/Android|iOS/.test(d.label) ? Smartphone : Laptop}
+                title={d.label}
+                subtitle={`Connected ${timeAgo(d.connectedAt).toLowerCase()}${d.tabs > 1 ? ` · ${d.tabs} tabs` : ''}`}
+                current={d.deviceId === deviceId}
+              />
+            ))}
+          </div>
+          <p className="muted mt-2 text-[11px]">Updates live when you sign in or out on another browser.</p>
         </section>
 
         <div className="flex justify-end">

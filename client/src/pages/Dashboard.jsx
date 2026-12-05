@@ -9,13 +9,18 @@ import { clipsApi } from '../api';
 import { errMessage } from '../api/http';
 import { useToast } from '../context/ToastContext.jsx';
 import { useConfirm } from '../context/ConfirmContext.jsx';
+import { useSocket } from '../context/SocketContext.jsx';
 import { copyText } from '../utils/clipboard';
 
 const PAGE_SIZE = 12;
 
+// Same order as the server: pinned first, then newest.
+const sortClips = (list) => [...list].sort((a, b) => Number(b.isPinned) - Number(a.isPinned) || new Date(b.createdAt) - new Date(a.createdAt));
+
 export default function Dashboard() {
   const toast = useToast();
   const confirm = useConfirm();
+  const { socket, status, resyncKey } = useSocket();
   const [params] = useSearchParams();
   const q = params.get('q') || '';
 
@@ -28,7 +33,16 @@ export default function Dashboard() {
   const [error, setError] = useState('');
   const [copiedId, setCopiedId] = useState(null);
   const [editing, setEditing] = useState(null);
+  const editingRef = useRef(null);
+  editingRef.current = editing;
   const reqId = useRef(0); // ignore responses from outdated requests
+  // Latest values for the socket handlers, so they never act on stale state.
+  const clipsRef = useRef([]);
+  clipsRef.current = clips;
+  const filterRef = useRef({ type, q });
+  filterRef.current = { type, q };
+  const connectedRef = useRef(false);
+  connectedRef.current = status === 'connected';
 
   const loadStats = useCallback(() => clipsApi.stats().then(setStats).catch(() => {}), []);
 
@@ -57,19 +71,76 @@ export default function Dashboard() {
 
   useEffect(() => { loadStats(); }, [loadStats]);
 
-  // Interim "sync": refresh when the tab regains focus. Replaced by Socket.io push in Phase 4.
+  // Fallback only: while the live connection is down, refresh when the tab regains focus.
   useEffect(() => {
-    const onVisible = () => { if (document.visibilityState === 'visible') { load(1); loadStats(); } };
+    const onVisible = () => {
+      if (document.visibilityState === 'visible' && !connectedRef.current) { load(1); loadStats(); }
+    };
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, [load, loadStats]);
 
-  // Settings dispatches this after auto-purge changes so expiry labels refresh. Phase 4 replaces it with socket events.
+  // Fallback only: Settings dispatches this after an auto-purge change when there is no live connection.
   useEffect(() => {
     const refresh = () => { load(1); loadStats(); };
     window.addEventListener('clipsync:clips-changed', refresh);
     return () => window.removeEventListener('clipsync:clips-changed', refresh);
   }, [load, loadStats]);
+
+  // After a reconnect, fetch whatever happened while we were offline.
+  const loadRef = useRef(load);
+  loadRef.current = load;
+  useEffect(() => {
+    if (resyncKey > 0) { loadRef.current(1); loadStats(); }
+  }, [resyncKey, loadStats]);
+
+  // Live updates from the user's other devices. Handlers are idempotent: a clip is added only if
+  // its id is not already on screen, so the device that created it never shows it twice.
+  useEffect(() => {
+    if (!socket) return undefined;
+    let timer;
+    const refetch = () => { clearTimeout(timer); timer = setTimeout(() => { loadRef.current(1); loadStats(); }, 150); };
+    const matchesTab = (clip) => filterRef.current.type === 'all' || clip.contentType === filterRef.current.type;
+    const isShown = (id) => clipsRef.current.some((c) => c.id === id);
+
+    const onAdded = ({ clip }) => {
+      loadStats();
+      if (filterRef.current.q) return refetch(); // search results are decided by the server
+      if (!matchesTab(clip) || isShown(clip.id)) return;
+      setClips((prev) => (prev.some((c) => c.id === clip.id) ? prev : sortClips([clip, ...prev])));
+      setTotal((t) => t + 1);
+    };
+    const onUpdated = ({ clip }) => {
+      loadStats();
+      if (filterRef.current.q) return refetch();
+      if (!matchesTab(clip)) return;
+      if (isShown(clip.id)) setClips((prev) => sortClips(prev.map((c) => (c.id === clip.id ? clip : c))));
+      else if (clip.isPinned) { setClips((prev) => sortClips([clip, ...prev])); setTotal((t) => t + 1); }
+    };
+    const onDeleted = ({ id }) => {
+      loadStats();
+      if (isShown(id)) {
+        setClips((prev) => prev.filter((c) => c.id !== id));
+        setTotal((t) => Math.max(0, t - 1));
+      }
+      if (editingRef.current?.id === id) {
+        setEditing(null);
+        toast.error('This clip was deleted on another device.');
+      }
+    };
+
+    socket.on('clip-added', onAdded);
+    socket.on('clip-updated', onUpdated);
+    socket.on('clip-deleted', onDeleted);
+    socket.on('clips-changed', refetch);
+    return () => {
+      clearTimeout(timer);
+      socket.off('clip-added', onAdded);
+      socket.off('clip-updated', onUpdated);
+      socket.off('clip-deleted', onDeleted);
+      socket.off('clips-changed', refetch);
+    };
+  }, [socket, loadStats, toast]);
 
   const handleCreated = () => { load(1); loadStats(); };
 
@@ -114,6 +185,9 @@ export default function Dashboard() {
 
   return (
     <main className="mx-auto max-w-7xl space-y-8 px-4 py-8 sm:px-6 lg:px-8">
+      {status === 'reconnecting' && (
+        <p role="status" className="muted text-center text-xs">Live sync paused. Reconnecting…</p>
+      )}
       <ClipInput onCreated={handleCreated} />
       <FilterBar value={type} onChange={setType} counts={counts} />
 

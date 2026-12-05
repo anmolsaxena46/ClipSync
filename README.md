@@ -4,7 +4,7 @@
  
 Paste code, links or notes once. ClipSync sorts them automatically, keeps them in your account, and lets you copy them back from any browser. An admin panel shows how the system is doing **without ever reading anyone's clips**.
  
-> Academic project. Stack: MongoDB, Express.js, React, Node.js and Tailwind CSS (real-time sync with Socket.io is planned).
+> Academic project. Stack: MongoDB, Express.js, React, Node.js, Tailwind CSS and Socket.io (real-time sync).
  
 ---
  
@@ -40,7 +40,7 @@ Your computer's clipboard remembers one thing at a time and forgets it when you 
 - **Sorted for you.** ClipSync decides if it is code (and which language), a link, or a note.
 - **Find it later** with search, type tabs and pinning.
 - **Fix it later.** Edit the title or content of a saved clip.
-- **Use it anywhere.** Sign in from another browser and your clips are there.
+- **Use it anywhere.** Sign in from another browser and your clips are there. New, edited and deleted clips appear on your other open devices within a moment, without refreshing.
 - **Private by design.** Admins can see counts and charts, but the admin screens never fetch clip text.
  
 **Important limit:** web pages are not allowed to read your clipboard in the background. You always paste (Ctrl+V) into ClipSync yourself, and press Copy to put a clip back on your clipboard.
@@ -67,12 +67,13 @@ Legend: ✅ available, ⏳ planned.
 | Clips | Auto-purge: notes and code expire after a time you choose, for new and existing clips (MongoDB TTL) | ✅ |
 | Clips | Broken preview images fall back to a styled placeholder | ✅ |
 | Links | Fetch title, description and image for pasted links | ⏳ Planned |
-| Sync | Instant push of new clips to your other open devices (Socket.io) | ⏳ Planned |
-| Sync | Until then, the page refreshes when you return to the tab | ✅ Interim |
+| Sync | Instant push of new, edited, pinned and deleted clips to your other open devices (Socket.io) | ✅ |
+| Sync | If the live connection drops it reconnects by itself and refetches what you missed; the page also refreshes on tab focus while offline | ✅ |
+| Sync | Connected devices list in Settings (browser name, connected time, this device marked), updated live | ✅ |
 | Code | Syntax highlighting inside code cards | ⏳ Planned |
 | Admin | Metrics: daily active users, total pastes, storage used, type breakdown | ✅ |
 | Admin | Account table, suspend or reactivate, reset password | ✅ |
-| Admin | Live WebSocket count and device list | ⏳ Planned (needs real-time sync) |
+| Admin | Live WebSocket count in the metrics (open connections) | ✅ |
 | UI | Dark and light theme, responsive grid, toast messages, no browser pop-ups | ✅ |
  
 ---
@@ -86,7 +87,7 @@ Legend: ✅ available, ⏳ planned.
 | Database | MongoDB (MongoDB Atlas free tier recommended) |
 | Auth | JSON Web Tokens (JWT) and bcrypt password hashing |
 | Validation / safety | Zod, Helmet, CORS, express-rate-limit |
-| Real-time (planned) | Socket.io |
+| Real-time | Socket.io (server) and socket.io-client (browser) |
 | Link previews (planned) | Axios and Cheerio |
  
 ---
@@ -98,11 +99,13 @@ Legend: ✅ available, ⏳ planned.
    - login/register, dashboard, admin panel
             |
             |  HTTPS requests to /api/...   (JWT in the Authorization header)
+            |  WebSocket to /socket.io      (JWT in the connection handshake)
             v
    Express server (Node.js)
    - checks your token on every request
    - detects clip type, enforces limits
    - never exposes clip text to admin routes
+   - pushes clip events to the signed-in user's own room only
             |
             |  Mongoose
             v
@@ -115,8 +118,9 @@ Legend: ✅ available, ⏳ planned.
 2. You paste something. The server checks it is not too big, decides if it is a link, code or a note, and saves it under your account.
 3. The dashboard lists only **your** clips. Every query is filtered by your user id.
 4. Admin pages call separate `/api/admin/...` routes. The server checks the Admin role on every call, and those routes return numbers and account details only.
+5. When you sign in, the browser also opens a WebSocket. The server checks your token and account, then puts the connection in a private room that only you can be in (named from your verified user id, never from anything the browser sends). When a clip is added, edited or deleted, the server sends the event to that room, so your other open devices update immediately.
  
-In development, Vite forwards `/api` calls from the React app (port 5173) to the server (port 5000), so you do not have to configure CORS yourself.
+In development, Vite forwards `/api` and `/socket.io` (including WebSocket traffic) from the React app (port 5173) to the server (port 5000), so you do not have to configure CORS yourself.
  
 ---
  
@@ -137,6 +141,7 @@ clipsync/
 │   │   ├── controllers/           the logic behind each route
 │   │   ├── middleware/            auth (token + role), validation, error handling
 │   │   ├── services/detector.js   decides link / code language / note
+│   │   ├── services/realtime.js   Socket.io server: handshake auth, rooms, device list
 │   │   └── utils/                 token helpers, error class
 │   └── tests/                     automated tests (no database needed)
 └── client/
@@ -145,7 +150,7 @@ clipsync/
     └── src/
         ├── main.jsx, App.jsx, index.css
         ├── api/                   Axios setup and API functions
-        ├── context/               Auth, Theme, Toast, Confirm providers
+        ├── context/               Auth, Theme, Toast, Confirm, Socket providers
         ├── components/            Header, ClipCard, ClipInput, EditClipModal, FilterBar, modals...
         ├── pages/                 AuthPage, Dashboard, AdminPanel
         └── utils/                 formatting and clipboard helpers
@@ -341,12 +346,13 @@ If you only need a new password and still know the current one, use **Settings >
 - **Pin:** click the pin icon to keep a card at the top.
 - **Edit:** click the pencil icon, change the title and/or content, and press **Save changes**. The clip keeps its type and its expiry time. A link must remain a valid web address.
 - **Delete:** click the trash icon and confirm.
-- **Settings** (profile circle, top right): choose when notes and code snippets should expire, and change your password. A new choice applies to your existing clips of that type as well as future ones, counted from the moment you save, and you are asked to confirm first. Links never expire. The profile menu also shows your quota (for example 12 / 50 clips).
+- **Several devices:** sign in on another browser or device and keep both open. A clip you save, edit, pin or delete on one shows up on the other within a moment. If the connection drops you will see "Live sync paused. Reconnecting…"; it recovers on its own and refreshes your list.
+- **Settings** (profile circle, top right): choose when notes and code snippets should expire, and change your password. A new choice applies to your existing clips of that type as well as future ones, counted from the moment you save, and you are asked to confirm first. Links never expire. The Settings window also lists your connected devices (browser and system, how long ago each connected, and which one you are using now). Two tabs of the same browser count as one device. The profile menu shows your quota (for example 12 / 50 clips).
 - **Theme:** the sun/moon button switches light and dark.
  
 ### For admins
-- **Admin Panel** shows daily active users (last 24 hours), total pastes, storage used by clip content, and the code/link/note split.
-- **Account Management** lists accounts with paste counts. You can **Suspend** (blocks sign-in and signs them out on their next action), **Reactivate**, or **Reset Pass**.
+- **Admin Panel** shows daily active users (last 24 hours), total pastes, storage used by clip content, the code/link/note split, and the number of open live connections (one per open tab).
+- **Account Management** lists accounts with paste counts. You can **Suspend** (blocks sign-in and signs them out straight away, including their open live connections), **Reactivate**, or **Reset Pass**.
 - **Reset Pass** creates a temporary password shown **once**. Give it to the user privately. They must set a new password the next time they sign in.
 - Admin accounts cannot be suspended or reset from this screen, and you cannot act on your own account (this prevents lock-outs).
  
@@ -386,6 +392,21 @@ Error codes worth knowing: `QUOTA_EXCEEDED` (403), `INVALID_URL` (400), `BAD_CRE
  
 ### Health
 `GET /api/health` returns `{ "status": "ok" }`.
+
+### Real-time (Socket.io)
+Connect to the server's origin (path `/socket.io`) with `auth: { token, deviceId, label }`. `token` is the same JWT used for the REST API. `deviceId` (8-64 letters, digits, `-` or `_`) and `label` (up to 60 characters) are optional and only used for the device list. The handshake is rejected, with `error.data.code`, when the token is missing or invalid or the account no longer exists (`UNAUTHORIZED`), or the account is suspended (`SUSPENDED`).
+
+The server puts every accepted connection in the room `user:<your verified id>`. Clients cannot join rooms or send events; they only listen. Events go to **all of your own devices** (including the one that made the change; the app ignores clips it already shows):
+
+| Event | Payload | Sent when |
+|---|---|---|
+| `clip-added` | `{ clip }` | A clip is created |
+| `clip-updated` | `{ clip }` | A clip is edited, pinned or unpinned |
+| `clip-deleted` | `{ id }` | A clip is deleted |
+| `clips-changed` | `{}` | An auto-purge change updated the expiry of existing clips (refetch) |
+| `devices` | `{ devices: [{ deviceId, label, connectedAt, tabs }] }` | A device of yours connects or disconnects (also right after you connect) |
+
+`clip` is the same JSON the REST API returns. A connection is closed when you sign out, when an admin suspends the account, and when the token expires.
  
 Example:
 ```bash
@@ -413,6 +434,7 @@ What is in place:
 - Role and suspension are checked **on the server for every request**, not just hidden in the interface.
 - Inputs are validated with Zod; request size is limited; login endpoints are rate limited; Helmet adds safe HTTP headers.
 - The server will not start with a weak `JWT_SECRET`.
+- Live connections are authenticated in the handshake (token checked, account loaded, suspended users refused). Each user's events go to a room built from the verified id only, so one user can never receive another user's clips. Connections end on logout, suspension and token expiry.
 - Admin endpoints select counts and account metadata only.
  
 An honest note on "privacy": clips are stored as plain text in the database, and admin screens simply never request them. That is **admin-blind by design**, not end-to-end encryption. Someone with direct database access could still read clips. True zero-knowledge (client-side encryption) is a possible future extension.
@@ -427,9 +449,9 @@ An honest note on "privacy": clips are stored as plain text in the database, and
 ```bash
 npm test
 ```
-21 tests cover the type detector, validation (including the clip edit rules), and the "no token / bad token / not admin" guards.
+33 tests cover the type detector, validation (including the clip edit rules), the "no token / bad token / not admin" guards, and the real-time layer (connections without a token are rejected, suspended users are refused, a user never receives another user's events, the device list, and the clips controller emitting to the right room). They use a throwaway local server and an in-memory stand-in for the database, so they never touch MongoDB Atlas. Install first with `npm install`; a run takes about 10 seconds and ends with `# fail 0`.
  
-**Manual end-to-end:** after the app runs, follow the 13-step checklist in [`client/README.md`](./client/README.md). It exercises registration, clip creation, search, pinning, deleting, settings (including auto-purge on existing clips), admin features, suspension and editing a clip.
+**Manual end-to-end:** after the app runs, follow the 19-step checklist in [`client/README.md`](./client/README.md). It exercises registration, clip creation, search, pinning, deleting, settings (including auto-purge on existing clips), admin features, suspension, editing a clip, and live sync between two browser windows.
  
 Run the manual checklist after any significant change; it is the quickest way to confirm that the database, API and interface work together.
  
@@ -454,6 +476,10 @@ Run the manual checklist after any significant change; it is the quickest way to
 | `npm install` fails in `client` with a missing `rollup` package (404) | A registry hiccup. The project pins a working version in `client/package.json` (`overrides`); try `npm cache clean --force` then `npm install` again |
 | Admin Panel button missing | Your account is not an Admin ([section 11](#11-create-an-admin-account)). Sign out and in again after promoting |
 | Link cards show "Preview unavailable" | Expected for now. Link previews are a planned feature |
+| `Cannot find module 'socket.io'` when starting the server, or `Failed to resolve import "socket.io-client"` in the browser | The new packages are not installed yet. Run `npm install` in `server/` and in `client/`, then restart both |
+| "Live sync paused. Reconnecting…" never goes away | The server is not running or not reachable. Check the server terminal. In development restart `npm run dev` in `client/` as well, so the `/socket.io` proxy is active |
+| A clip saved in one window does not appear in the other | Both windows must be signed in as the same account and show no "Reconnecting" notice. A search text filters the list (clear it). Two tabs of one browser work too; use a private window to simulate a second device |
+| Connected devices shows only this browser | The other device is not connected right now, or it signed out. Open ClipSync there and the list updates by itself |
 | Notes or code disappeared after changing Settings | Auto-purge now applies to existing clips too. They are deleted once the chosen time has passed, counted from when you saved. Set the type back to "Keep forever" before they expire to stop it |
 | Editing a link says the content is not a valid URL | A link clip must stay a valid http(s) address. To turn it into text, save a new note and delete the link |
  
@@ -461,23 +487,24 @@ Run the manual checklist after any significant change; it is the quickest way to
  
 ## 18. Roadmap
  
-**Available now:** accounts and sessions, clip creation with auto-detection, editing, search, filters, pinning, auto-purge (new and existing clips), quotas, light/dark theme, admin dashboard with account management.
+**Available now:** accounts and sessions, clip creation with auto-detection, editing, search, filters, pinning, auto-purge (new and existing clips), quotas, real-time sync across devices with a live device list, light/dark theme, admin dashboard with account management and a live connection count.
  
 **Planned next:**
-1. **Real-time sync** with Socket.io, so a clip saved or edited on one device appears instantly on your others, plus a live device list in Settings.
-2. **Link previews** (title, description, image) with protection against server-side request forgery (SSRF).
-3. **Syntax highlighting** in code cards, and an accessibility pass.
-4. **Automated integration tests**, demo seed data and a documented production deployment.
-5. **Hardening:** revoke existing login tokens when an admin resets a password.
+1. **Link previews** (title, description, image) with protection against server-side request forgery (SSRF).
+2. **Syntax highlighting** in code cards, and an accessibility pass.
+3. **Automated integration tests** (with a test database), demo seed data and a documented production deployment.
+4. **Hardening:** revoke existing login tokens when an admin resets a password.
  
 ---
  
 ## 19. Known limitations
  
-- No real-time push yet; other devices see new clips and edits after refresh or when the tab regains focus.
+- Clips removed by auto-purge disappear from other open devices only on their next refresh, because MongoDB deletes them silently (the app refreshes on reconnect and, while offline, when the tab regains focus).
+- Real-time connections are tracked in the server's memory, so run a single server instance. Several instances would need a shared adapter (for example Redis), which is not included.
+- If you edit the same clip on two devices at once, the last save wins.
 - Link previews and syntax highlighting are not built yet.
 - Resetting a user's password does not immediately invalidate login tokens they already hold (planned fix: token versioning).
-- The device list in Settings shows only the current browser.
+- The device list only shows browsers that are open and connected right now; it is not a history of past sign-ins, and the device id is not a security feature.
 - Search is a simple substring match, which is fine at the default limit of 50 clips per user.
 - Editing cannot change a clip's type (for example note to code) and does not extend its expiry time.
 - Pinned clips are not exempt from auto-purge.
@@ -493,7 +520,7 @@ Run the manual checklist after any significant change; it is the quickest way to
 2. **Server:** deploy `server/` to a Node host (for example Render or Railway). Set `NODE_ENV=production`, `MONGO_URI`, a **new** `JWT_SECRET`, and `CLIENT_ORIGIN=https://your-frontend-address`. Start command: `npm start`.
 3. **Client:** deploy `client/` to a static host (for example Vercel or Netlify). Build command `npm run build`, output folder `dist`. Set `VITE_API_URL=https://your-api-address/api`.
 4. **Admin:** run the `seed:admin` script against the production database once.
-5. When Socket.io is added, make sure your host supports WebSocket connections.
+5. Real-time sync uses WebSockets, so the server host must support them (Render and Railway do; serverless platforms such as Vercel Functions do not). Run one server instance. The browser connects to the origin of `VITE_API_URL`, and `CLIENT_ORIGIN` must match your site address exactly.
  
 ---
  
